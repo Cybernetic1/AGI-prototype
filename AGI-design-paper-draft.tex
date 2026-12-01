@@ -287,9 +287,16 @@ with
   \item \texttt{target}: bound output variable.
 \end{itemize}
 
-\subsection{Structure of a differentiable LT rule}
+\subsection{Original LT: explicit Up/Down variable-copy design}
 
-This diagram illustrates the variable-moving mechanism in LT:
+The original LT design closest to the diagram below is implemented in the
+sibling experimental repository as
+\texttt{AGI-experiments/logic\_transformer\_v2\_1.py}, in the class
+\texttt{LogicRuleSimplified}.  Its core is the intended Up/Down mechanism:
+selected premises are concatenated, mapped into common variable slots by an
+Up matrix, and mapped from those slots into a proposition-sized output by a
+Down matrix.  This is the design currently represented by the variable-copy
+diagram:
 % equation copied from: /latex/2026/AGI-2026/AGI-26.tex
 \begin{align}
 	\nonumber
@@ -343,6 +350,230 @@ This diagram illustrates the variable-moving mechanism in LT:
 	\end{tikzpicture}
 \end{align}
 
+In the diagram, \(W^\uparrow\) copies argument-level values from body terms into
+three common variable slots, and \(W^\downarrow\) copies those slots into the
+arguments of the head proposition.
+
+Let \(X\in\mathbb{R}^{W\times L}\) be working memory, let \(J\) be the
+number of premises, and let \(\Gamma=[\gamma_{j\ell}]\in[0,1]^{J\times L}\)
+denote cylindrification factors.  In the original implementation,
+\(\gamma_{j\ell}\approx0\) means that coordinate \(\ell\) is a matching constant,
+while \(\gamma_{j\ell}\approx1\) means that the coordinate is variable and can
+be captured.  For premise \(j\), its match cost at WM position \(w\) is
+\[
+  s_{jw}
+  =
+  \sum_{\ell=1}^{L}
+  (1-\gamma_{j\ell})
+  (c_{j\ell}-X_{w\ell})^2.
+\]
+The corresponding soft premise selection is
+\[
+  \alpha_{jw}
+  =
+  \frac{\exp(-s_{jw}/\tau)}
+       {\sum_{w'=1}^{W}\exp(-s_{jw'}/\tau)},
+  \qquad
+  \hat{x}_j=\sum_{w=1}^{W}\alpha_{jw}X_w .
+\]
+
+The Simplified V2 model adds optional cross-premise binding.  For \(j>1\),
+let \(B_j\in\mathbb{R}^{L\times L}\), \(g_j\in[0,1]\), and let
+\(\hat{x}_{j-1}\) be the preceding premise selection.  Its binding-augmented
+cost is
+\[
+  s'_{jw}
+  =
+  s_{jw}
+  +
+  g_j\sum_{\ell=1}^{L}\sum_{k=1}^{L}
+  |B_{j,\ell k}|
+  \bigl(
+    \hat{x}_{j-1,\ell}-X_{wk}
+  \bigr)^2.
+\]
+A sparse learned \(B_j\) therefore expresses which coordinates of adjacent
+premises must refer to the same logical value.  The same softmax is applied to
+\(s'\).
+
+After all premises are selected, the original Up/Down rule is
+\[
+  h
+  =
+  \sigma\left(
+    W^\uparrow
+    \operatorname{concat}
+      (\hat{x}_1,\ldots,\hat{x}_J)
+    + b^\uparrow
+  \right)
+  \in\mathbb{R}^{I},
+\]
+\[
+  y
+  =
+  W^\downarrow h+b^\downarrow
+  \in\mathbb{R}^{D}.
+\]
+Here \(W^\uparrow\in\mathbb{R}^{I\times JL}\) and
+\(W^\downarrow\in\mathbb{R}^{D\times I}\).  If \(D=L\), the rule output is
+already proposition-sized and can be passed to a symbol/predicate decoder.
+This is therefore much closer to the desired WME-to-WME LT interface than the
+current continuation classifier, provided the output decoder also preserves
+predicate type and argument arity.
+
+Including constants, cylindrification, binding, and both linear maps, the
+parameter count for one original Up/Down rule is
+\[
+\begin{aligned}
+  N_{\mathrm{up/down}}
+  ={}&
+  2JL
+  + I(JL)+I
+  + DI+D \\
+  &+ \mathbf{1}_{J>1}(J-1)(L^2+1).
+\end{aligned}
+\]
+For \(J=2,L=3,I=3,D=3\), this is \(55\) parameters with the binding matrix
+included, or \(45\) without binding.  The source comments in
+\texttt{logic\_transformer\_v2\_1.py} often quote only the Up/Down matrices
+(\(33\) parameters), because they exclude cylindrification, premise constants,
+and binding state.
+
+\subsection{Attentional/vectorized LT}
+
+The current \texttt{VectorizedLogicNetwork} is a related but not identical
+architecture.  Its trainable selector has shape
+\[
+M \times J \times I \times W,
+\]
+so for each rule \(m\) and premise \(j\), each variable slot \(i\) learns
+attention over whole working-memory propositions \(w\).  The selected
+proposition vectors are averaged across the \(I\) slots before premise matching.
+It is therefore closer to soft premise/proposition selection followed by
+premise-to-head transformation than to a literal coordinate-by-coordinate
+copy from body arguments into symbolic head arguments.
+
+Let \(X=[x_1,\ldots,x_W]\in\mathbb{R}^{W\times L}\) be the current working
+memory.  For rule \(m\), premise \(j\), and variable slot \(i\), the selector
+forms a distribution over WM positions:
+\[
+  \alpha_{mjiw}
+  =
+  \frac{\exp(S_{mjiw})}
+       {\sum_{w'=1}^{W}\exp(S_{mjiw'})},
+  \qquad
+  S\in\mathbb{R}^{M\times J\times I\times W}.
+\]
+The selected proposition content for slot \(i\) is
+\[
+  \tilde{x}_{mji}
+  =
+  \sum_{w=1}^{W}\alpha_{mjiw}x_w
+  \in\mathbb{R}^{L}.
+\]
+The current vectorized implementation then averages over variable slots:
+\[
+  \bar{x}_{mj}
+  =
+  \frac{1}{I}\sum_{i=1}^{I}\tilde{x}_{mji}.
+\]
+The learned premise constant \(c_{mj}\in\mathbb{R}^{L}\) is compared with
+\(\bar{x}_{mj}\) using hyperbolic distance after projection to the Lorentz
+model:
+\[
+  \bar{d}_{mj}
+  =
+  d_{\mathbb L}\bigl(
+    \pi_{\mathbb L}(\bar{x}_{mj}),
+    \pi_{\mathbb L}(c_{mj})
+  \bigr).
+\]
+A premise-attention coefficient follows from these distances:
+\[
+  \beta_{mj}
+  =
+  \frac{\exp(-\bar{d}_{mj}/\tau)}
+       {\sum_{j'=1}^{J}\exp(-\bar{d}_{mj'}/\tau)}.
+\]
+The rule constructs its transformation input by concatenating the
+premise-weighted vectors:
+\[
+  u_m =
+  \operatorname{concat}_{j=1}^{J}
+  \left(\beta_{mj}\bar{x}_{mj}\right)
+  \in \mathbb{R}^{JL}.
+\]
+Each rule finally produces a dense output state
+\[
+  y_m = R_m u_m + b_m\in\mathbb{R}^{D},
+\]
+and the full Logic Network sums all rule states:
+\[
+  y=\sum_{m=1}^{M}y_m.
+\]
+
+For GPU execution, ``vectorization'' means that the Python loops visible in
+the original Up/Down implementation are replaced by large tensor dimensions.
+For a batch of \(B\) working memories, the selector and WM tensor are contracted
+directly:
+\[
+  \tilde{X}
+  =
+  \operatorname{einsum}\left(
+    \mathtt{bwl,mjiw\rightarrow bmjil},
+    X,A
+  \right)
+  \in\mathbb{R}^{B\times M\times J\times I\times L}.
+\]
+The next reduction is an ordinary tensor mean over axis \(I\), and the
+per-rule heads are applied as one batched contraction:
+\[
+  Y
+  =
+  \operatorname{einsum}\left(
+    \mathtt{bmj,mjd\rightarrow bmd},
+    U,R
+  \right)+b,
+\]
+where \(U\in\mathbb{R}^{B\times M\times JL}\) after concatenating premises,
+\(R\in\mathbb{R}^{M\times JL\times D}\), and
+\(Y\in\mathbb{R}^{B\times M\times D}\).  The final \(Y.sum(\mathtt{dim}=M)\)
+is the \(B\times D\) network output.
+
+Thus vectorization does not change the number of mathematically meaningful
+operations.  It changes:
+\begin{itemize}[leftmargin=1.5em]
+  \item Python-level rule/premise loops into tensor axes;
+  \item many small matrix operations into a few large contractions;
+  \item memory access into contiguous batched kernels;
+  \item GPU scheduling from many kernels/dispatches into fewer parallel
+        operations.
+\end{itemize}
+This is why it can be faster on a GPU, even when the asymptotic work remains
+\(O(BMJIWL+BMJLD)\).  It can also be slower for tiny CPU batches because the
+large dense tensors and averaging waste work that a sparse symbolic rule would
+skip.
+
+An important consequence is that \(\alpha\) does not recover a symbolic
+binding by itself.  It gives a soft distribution over whole WM propositions;
+if that distribution is sharply concentrated on one proposition, the selected
+index can be read as a best match with some confidence.  Similarly,
+\(\arg\max_w\alpha_{mjiw}\) can be used as an extracted diagnostic.  But the
+rule still combines and projects continuous vectors, so a complete
+symbolically valid clause is not uniquely recoverable from the trained
+weights.  Symbol extraction therefore requires additional structure, for
+example:
+\begin{itemize}[leftmargin=1.5em]
+  \item near-discrete attention training and a confidence threshold;
+  \item explicit predicate and argument decoders with arity/type constraints;
+  \item slot-consistency penalties so equal variables use equal decoded
+        bindings;
+  \item candidate symbolic execution followed by semantic validation.
+\end{itemize}
+Attention does not make symbolic recovery impossible, but it changes recovery
+from inversion of a deterministic map into interpretation of a noisy,
+distributed representation.
+
 The symbolic rule schema above is intentionally compact, but an LT soft rule is
 not stored as a fixed list of predicate names.  It is a differentiable matching
 and transformation program.  This permits gradient descent to select and
@@ -374,6 +605,50 @@ trainable scalars.  A 16-rule default core therefore accounts for
 \(16 \times 8672 = 138752\) parameters, excluding the learned symbol
 embeddings, position/source embeddings, and pair-classification head.
 
+For comparison, a literal slot-copy rule with the conceptual
+\(W^\uparrow/W^\downarrow\) topology has an input-copy matrix of size
+\((JQ)\times I\) and an output-copy matrix of size \(I\times Q_H\), where
+\(Q\) is the number of copied argument coordinates per body premise and \(Q_H\)
+is the number of head argument coordinates.  If variables and symbols are
+represented as scalar IDs, this gives roughly
+\[
+  |W^\uparrow|+|W^\downarrow|
+  = JQI+IQ_H
+\]
+trainable copy coefficients.  If copied objects are \(L\)-dimensional
+embeddings, the corresponding coordinate maps become roughly
+\(JQIL+IQ_HL\), or the attention can instead act over complete propositions.
+
+Therefore, the two forms should be compared only after fixing what is copied:
+\begin{itemize}[leftmargin=1.5em]
+  \item explicit argument-copy matrices can use fewer parameters when arity and
+        variable slots are tiny and the copied objects are scalar IDs;
+  \item whole-proposition attention uses \(J I W\) selector parameters and does
+        \(O(BMJIWL)\) weighted aggregation work per forward pass;
+  \item the vectorized rule head additionally costs
+        \(O(BM(JL)D)\);
+  \item explicit copying is also more sparse if the rule body/head arities are
+        fixed and most entries are hard zeros.
+\end{itemize}
+Consequently attention is not intrinsically more parameter-efficient.  It is
+often more flexible because it can select arbitrary WM positions without a
+fixed syntactic match, but explicit slot copying is easier to decode
+symbolically and can be cheaper when rules have small, fixed arity.  The
+vectorized attention form is primarily a compute-organization advantage on
+modern CPU/GPU hardware: all rules, premises, and slots are evaluated as batched
+tensors, at the cost of dense computations even when a symbolic rule would be
+sparse.
+
+The displayed \(W^\uparrow/W^\downarrow\) diagram would imply two different
+matrix counts if implemented literally: an input-slot copy tensor for
+body-argument selection and an output-slot copy tensor for head-argument
+construction.  Those tensors are \emph{not} the tensors counted above.  The
+counted tensors are \(\texttt{premise\_constants}\),
+\(\texttt{slot\_selectors}\), \(\texttt{rule\_weights}\), and
+\(\texttt{rule\_bias}\).  Thus the parameter table is consistent with the
+current code, while the diagram is a conceptual symbolic target rather than
+the exact implementation topology.
+
 These parameters implement different aspects of a soft rule:
 \begin{itemize}[leftmargin=1.5em]
   \item the constants specify what a premise should approximately match;
@@ -382,6 +657,17 @@ These parameters implement different aspects of a soft rule:
         output state;
   \item the output states of all rules are combined by the vectorized core.
 \end{itemize}
+
+The output of one current rule is also different from the symbolic head shown
+in the diagram.  The actual rule emits a dense vector in
+\(\mathbb{R}^{D}\) (currently \(D=64\)); the core sums the \(M\) rule outputs
+into one rule-state vector.  Downstream task heads may interpret that vector
+as a classification score, as in semantic continuation, or as decoder
+conditioning, as in the pointer-decoder path.  A symbolic output proposition
+would require an additional typed decoder that explicitly produces a
+predicate identity and an argument sequence, with variable-slot consistency
+preserved.  Such a proposition decoder is a stated architectural goal, not a
+feature of the present \texttt{VectorizedLogicNetwork}.
 
 A classical Horn rule can often be described by only a handful of logical
 symbols.  An LT rule requires more parameters because it also learns soft
