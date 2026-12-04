@@ -289,6 +289,22 @@ with
 
 \subsection{Original LT: explicit Up/Down variable-copy design}
 
+We will often refer to this logic rule as an example:
+\begin{equation}
+	\forall X \; \forall Y \; \forall Z.  \quad \text{father}(\tikzmarknode{nX1}{{\color{gray}X}}, \tikzmarknode{nY1}{{\color{gray}Y}}) \wedge \mbox{father}(\tikzmarknode{nY2}{{\color{gray}Y}}, \tikzmarknode{nZ1}{{\color{gray}Z}})
+	\Rightarrow \text{grandfather}(\tikzmarknode{nX2}{{\color{gray}X}}, \tikzmarknode{nZ2}{{\color{gray}Z}})
+	\begin{tikzpicture}[remember picture,overlay,distance=1.1cm]
+		\draw[-,thick,dotted,transform canvas={shift={(1pt,5pt)}}] (nX1.center) .. controls +(0cm,0.4cm) and +(-0cm,0.4cm) .. (nX2.center);
+		\draw[-,thick,dotted,transform canvas={shift={(0pt,-5pt)}}] (nY1.center) .. controls +(0cm,-0.3cm) and +(0cm,-0.3cm) .. (nY2.center);
+		\draw[-,thick,dotted,transform canvas={shift={(0pt,-5pt)}}] (nZ1.center) .. controls +(0cm,-0.3cm) and +(0cm,-0.3cm) .. (nZ2.center);
+	\end{tikzpicture}
+	\label{linkage-father}
+\end{equation}
+
+Following the footsteps of logic-based AI:  Each premise in the rule is matched against all WMEs in Working Memory.  The degree of this matching determines the output's strength, or truth value.  The arguments are transferred ``up'' to the variable slots and then ``down'' to the output.  In the higher-order logic version, the predicate position is also treated like arguments.
+
+Each argument can be a constant or a variable, determined softly by the cylindrification factor $\gamma_{j\ell}$.  If it is a constant, it is compared against WMEs and results in the output's truth value.  If it is a variable, it is lifted up to the variable slot and then dropped down to the output.
+
 The original LT design closest to the diagram below is implemented in the
 sibling experimental repository as
 \texttt{AGI-experiments/logic\_transformer\_v2\_1.py}, in the class
@@ -360,28 +376,28 @@ denote cylindrification factors.  In the original implementation,
 \(\gamma_{j\ell}\approx0\) means that coordinate \(\ell\) is a matching constant,
 while \(\gamma_{j\ell}\approx1\) means that the coordinate is variable and can
 be captured.  For premise \(j\), its match cost at WM position \(w\) is
-\[
-  s_{jw}
-  =
-  \sum_{\ell=1}^{L}
-  (1-\gamma_{j\ell})
-  (c_{j\ell}-X_{w\ell})^2.
-\]
+\begin{equation}
+	s_{jw}
+	=
+	\sum_{\ell=1}^{L}
+	(1-\gamma_{j\ell})
+	(c_{j\ell}-X_{w\ell})^2.
+\end{equation}
 The corresponding soft premise selection is
-\[
+\begin{equation}
   \alpha_{jw}
   =
   \frac{\exp(-s_{jw}/\tau)}
        {\sum_{w'=1}^{W}\exp(-s_{jw'}/\tau)},
   \qquad
   \hat{x}_j=\sum_{w=1}^{W}\alpha_{jw}X_w .
-\]
+\end{equation}
 
-The Simplified V2 model adds optional cross-premise binding.  For \(j>1\),
+The Simplified V2 model adds optional \textbf{cross-premise binding}.  For \(j>1\),
 let \(B_j\in\mathbb{R}^{L\times L}\), \(g_j\in[0,1]\), and let
 \(\hat{x}_{j-1}\) be the preceding premise selection.  Its binding-augmented
 cost is
-\[
+\begin{equation}
   s'_{jw}
   =
   s_{jw}
@@ -391,13 +407,13 @@ cost is
   \bigl(
     \hat{x}_{j-1,\ell}-X_{wk}
   \bigr)^2.
-\]
+\end{equation}
 A sparse learned \(B_j\) therefore expresses which coordinates of adjacent
 premises must refer to the same logical value.  The same softmax is applied to
 \(s'\).
 
 After all premises are selected, the original Up/Down rule is
-\[
+\begin{equation}
   h
   =
   \sigma\left(
@@ -407,13 +423,13 @@ After all premises are selected, the original Up/Down rule is
     + b^\uparrow
   \right)
   \in\mathbb{R}^{I},
-\]
-\[
+\end{equation}
+\begin{equation}
   y
   =
   W^\downarrow h+b^\downarrow
   \in\mathbb{R}^{D}.
-\]
+\end{equation}
 Here \(W^\uparrow\in\mathbb{R}^{I\times JL}\) and
 \(W^\downarrow\in\mathbb{R}^{D\times I}\).  If \(D=L\), the rule output is
 already proposition-sized and can be passed to a symbol/predicate decoder.
@@ -421,9 +437,8 @@ This is therefore much closer to the desired WME-to-WME LT interface than the
 current continuation classifier, provided the output decoder also preserves
 predicate type and argument arity.
 
-Including constants, cylindrification, binding, and both linear maps, the
-parameter count for one original Up/Down rule is
-\[
+\textbf{Number of parameters.} Including constants, cylindrification, binding, and both linear maps, the parameter count for one original Up/Down rule is
+\begin{equation}
 \begin{aligned}
   N_{\mathrm{up/down}}
   ={}&
@@ -432,7 +447,7 @@ parameter count for one original Up/Down rule is
   + DI+D \\
   &+ \mathbf{1}_{J>1}(J-1)(L^2+1).
 \end{aligned}
-\]
+\end{equation}
 For \(J=2,L=3,I=3,D=3\), this is \(55\) parameters with the binding matrix
 included, or \(45\) without binding.  The source comments in
 \texttt{logic\_transformer\_v2\_1.py} often quote only the Up/Down matrices
