@@ -393,7 +393,12 @@ The corresponding soft premise selection is
   \hat{x}_j=\sum_{w=1}^{W}\alpha_{jw}X_w .
 \end{equation}
 
-The Simplified V2 model adds optional \textbf{cross-premise binding}.  For \(j>1\),
+\textbf{Cross-premise bindings.}  In YKY's initial LT design, there was an oversight of neglecting to check for cross-premise variable binding (eg. the repeated occurrence of variable $x_2$ in the grandfather example).  One solution to this problem is to allow all possible maps from premise arguments $\rightarrow$ variable slots, ie $J \cdot L \rightarrow I = I^{JL}$.  This means that \textit{every} premise argument must choose one variable slot.  Then, if more than one arguments are found to bind to the same variable, they have to be matched (be identical).  And since the binding is soft, it seems that we need to check, for each variable slot $i \in I$, all $J \cdot L$ arguments.  And this is per each WME.  Copilot suggests the binding energy:
+\begin{equation}
+E_{\text{bind}} = \sum_{i=1}^{I} \sum_{a<b} p_{a i} p_{b i}, | x_a - x_b |^2
+\end{equation}
+
+Alternatively, the Simplified V2 model handles optional cross-premise binding as follows.  For \(j>1\),
 let \(B_j\in\mathbb{R}^{L\times L}\), \(g_j\in[0,1]\), and let
 \(\hat{x}_{j-1}\) be the preceding premise selection.  Its binding-augmented
 cost is
