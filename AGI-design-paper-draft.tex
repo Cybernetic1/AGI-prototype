@@ -459,7 +459,168 @@ included, or \(45\) without binding.  The source comments in
 (\(33\) parameters), because they exclude cylindrification, premise constants,
 and binding state.
 
-\subsection{Attentional/vectorized LT}
+\subsection{Original LT with a soft-Rete matching accelerator}
+
+The \(O(W^J)\) concern applies to exhaustive rule matching: for a rule with
+\(J\) premises, every choice of WME for premise \(1\) could be combined with
+every choice for premise \(2\), and so on.  It does not follow from variable
+copying itself.  A sparse matcher can avoid materializing this Cartesian
+product while preserving the Up/Down calculation of the original LT.
+
+We therefore distinguish three operations that are sometimes all called
+``matching'':
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Retrieval} uses inexpensive discrete or indexed attributes
+        (predicate, arity, polarity, constants, and learned coarse signatures)
+        to propose candidate WMEs.
+  \item \textbf{Soft compatibility scoring} compares the retrieved candidates
+        with the premise constants and with bindings already established by
+        earlier premises.
+  \item \textbf{Variable capture} moves compatible argument values through the
+        original Up matrix into common logical-variable slots; the Down matrix
+        then forms the conclusion.
+\end{enumerate}
+Thus the soft-Rete construction does \emph{not} make matching disappear into
+the data structure.  Predicate and constant matches may be handled implicitly
+by the exact index, but any learned or approximate candidates still require
+soft compatibility scoring; cross-premise binding must also be checked.
+The data structure reduces the set over which those operations are performed.
+
+For rule \(r\), let \(\mathcal C_{r,j}\) denote a bounded set of partial
+matches after premise \(j\).  A partial match may be represented as
+\[
+  \langle
+    w_1,\ldots,w_j;
+    \hat z_1,\ldots,\hat z_I;
+    q
+  \rangle ,
+\]
+where the \(w_t\) are WME identities, \(\hat z_i\) are current soft variable
+slot values, and \(q\) is the accumulated compatibility score.  A candidate
+for the next premise is obtained by indexed retrieval followed by a soft
+join:
+\begin{equation}
+  \mathcal C_{r,j+1}
+  =
+  \operatorname{TopK}_{q}
+  \Bigl(
+    \operatorname{SoftJoin}
+      \bigl(
+        \mathcal C_{r,j},
+        \operatorname{Retrieve}_{r,j+1}(X)
+      \bigr)
+  \Bigr).
+\end{equation}
+Cross-premise equality is checked only on the shared variable slots.  If
+\(\mathcal B_{j+1}\subseteq\{1,\ldots,I\}\) is the set of already-bound slots
+used by the next premise, a simple local contribution is
+\begin{equation}
+  q_{j+1}
+  =
+  q_j
+  \;+\;
+  \sum_{\ell=1}^{L}
+    (1-\gamma_{j+1,\ell})
+    (c_{j+1,\ell}-x_{w,\ell})^2
+  \;+\;
+  \lambda
+  \sum_{i\in\mathcal B_{j+1}}
+    \left\|\hat z_i-x_{w,a_i}\right\|^2 ,
+\end{equation}
+where \(a_i\) is the argument position bound to slot \(i\).  The first
+sum is premise matching; the final sum is cross-premise binding.  Thus a
+soft-Rete node preserves the two computations rather than conflating them.
+
+If a rule-specific top-\(K\) table is retained and an index returns
+\(F\) candidates for the next premise, the work is approximately
+\[
+  O\!\left(
+    \text{index maintenance}
+    +JKF(\,L+|\mathcal B|\,)
+  \right)
+\]
+instead of \(O(W^J)\).  With \(F=K=W\), a dense bounded-beam join is still
+\(O(JW^2)\); if all combinations were retained rather than Top-K, the
+exponential \(O(W^J)\) behavior would return.  The acceleration is therefore
+real only if the index is selective and the retained beam remains bounded.
+These are controllable engineering parameters; exhaustive \(W^J\) enumeration
+is not an inherent feature of original LT.
+
+The storage can follow a Rete-like shape without requiring a complete
+private network for every rule.  WMEs and coarse predicate indexes should be
+shared.  Rules may share alpha nodes for equivalent premise patterns and
+beta nodes for equivalent partial joins.  Partial slot bindings and
+rule-specific scores can then remain per rule.  When a WME changes, only the
+affected index entries and downstream partial matches must be invalidated or
+recomputed.  This is the main benefit of a discrete sparse matching layer:
+incremental reuse across cognitive cycles.
+
+\subsection{Soft-Rete original LT versus attentional LT}
+
+The repository's vectorized implementation is referred to here explicitly
+as \textbf{attentional LT}.  Both architectures operate on rules and WMEs,
+but they make fundamentally different choices about where matching occurs
+and what state is preserved.
+
+In original LT with soft-Rete matching, a rule first obtains a sparse set of
+candidate WME tuples or partial bindings.  It then captures argument values
+into logical-variable slots and copies those slots into the conclusion.  A
+candidate record therefore retains WME identity, binding provenance, and a
+match score.  The expensive search is incremental and sparse, while the
+Up/Down operation remains the original variable-copy mechanism.
+
+In attentional LT, each rule/premise/slot instead has a dense attention
+distribution over all WMEs:
+\[
+  \alpha_{mjiw}\in[0,1],
+  \qquad
+  \sum_w\alpha_{mjiw}=1.
+\]
+The selected vectors are formed by multiplying and summing all \(W\) WME
+vectors.  This has regular work \(O(W)\) per rule/premise/slot and is well
+suited to dense tensor kernels, but it normally retains neither an exact
+WME tuple nor a persistent partial-match table.  Every changed working memory
+is therefore naturally reprocessed by the dense attention layer unless an
+additional cache is introduced.
+
+The correspondence between the methods is:
+\begin{equation*}
+\begin{array}{c|c|c}
+  & \text{Original LT + soft-Rete}
+  & \text{Attentional LT} \\
+  \hline
+  \text{WME selection}
+    & \text{sparse indexed candidates}
+    & \text{dense distribution over all }W \\
+  \text{Cross-premise relation}
+    & \text{join of slot bindings}
+    & \text{must be added explicitly or represented softly} \\
+  \text{Variable representation}
+    & \text{Up-copied logical slots}
+    & \text{continuous selected-vector mixtures} \\
+  \text{Update behavior}
+    & \text{incremental invalidation/reuse}
+    & \text{batch recomputation} \\
+  \text{Provenance}
+    & \text{WME IDs and substitutions retained}
+    & \text{normally lost in the weighted sum} \\
+  \text{Dominant compute shape}
+    & \text{index and retained-candidate fan-out}
+    & \text{fixed dense tensor contraction}
+\end{array}
+\end{equation*}
+
+Consequently, attentional LT should not be treated as a direct implementation
+of the soft-Rete idea.  It has removed the combinatorial premise-selection
+loop by a differentiable weighted average, whereas soft-Rete original LT
+removes that loop by indexing, incremental joins, and bounded retention of
+candidate bindings.  Attentional LT offers smoother gradients and simpler
+batch execution.  Soft-Rete original LT offers sparse compute, explicit
+binding provenance, and natural reuse of unchanged partial matches.  A hybrid
+may use soft scores to rank or sample Rete candidates while retaining their
+discrete identities for the actual logical inference.
+
+\subsection{Attentional LT: vectorized tensor formulation}
 
 The current \texttt{VectorizedLogicNetwork} is a related but not identical
 architecture.  Its trainable selector has shape

@@ -23,6 +23,8 @@ venv/
 *.aux
 *.out
 *.pdf
+*.fls
+*.fdb_latexmk
 *.synctex.gz
 
 # Data directory (large datasets - can be re-downloaded)
