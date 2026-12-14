@@ -555,6 +555,50 @@ affected index entries and downstream partial matches must be invalidated or
 recomputed.  This is the main benefit of a discrete sparse matching layer:
 incremental reuse across cognitive cycles.
 
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,>=stealth,font=\small]
+  % Shared layer
+  \draw[rounded corners,thick,fill=gray!8] (-5.8,2.1) rectangle (5.8,4.6);
+  \node at (0,4.25) {\textbf{Shared sparse index layer}};
+  \draw[rounded corners,thick,fill=white] (-5.1,2.55) rectangle (-2.0,3.8);
+  \node[align=center] at (-3.55,3.17) {Predicate/arity\\index};
+  \draw[rounded corners,thick,fill=white] (-1.6,2.55) rectangle (1.6,3.8);
+  \node[align=center] at (0,3.17) {Constant/signature\\index};
+  \draw[rounded corners,thick,fill=white] (2.0,2.55) rectangle (5.1,3.8);
+  \node[align=center] at (3.55,3.17) {Shared WME store\\\((w,\mathrm{embed}(w),tv)\)};
+
+  % Rule-specific layer
+  \draw[rounded corners,thick,fill=gray!6] (-5.8,-1.7) rectangle (5.8,1.5);
+  \node at (0,1.15) {\textbf{Rule-specific partial-match layer}};
+
+  \draw[rounded corners,thick,fill=white] (-5.2,-1.1) rectangle (-1.4,0.7);
+  \node[align=center] at (-3.3,0.33) {Rule \(r\):\\\(\mathcal C_{r,1}\to\mathcal C_{r,2}\to\cdots\to\mathcal C_{r,J}\)};
+  \node[align=center] at (-3.3,-0.65) {Top-\(K\) partial bindings\\\(\langle w_{1:j},\hat z_{1:I},q\rangle\)};
+
+  \draw[rounded corners,thick,fill=white] (1.4,-1.1) rectangle (5.2,0.7);
+  \node[align=center] at (3.3,0.33) {Rule \(s\):\\\(\mathcal C_{s,1}\to\mathcal C_{s,2}\to\cdots\to\mathcal C_{s,J}\)};
+  \node[align=center] at (3.3,-0.65) {Top-\(K\) partial bindings\\\(\langle w_{1:j},\hat z_{1:I},q\rangle\)};
+
+  % Arrows from shared indexes to rule tables
+  \draw[->,thick] (-3.55,2.55) -- (-3.55,0.75);
+  \draw[->,thick] (0,2.55) -- (-2.35,0.75);
+  \draw[->,thick] (3.55,2.55) -- (-1.7,0.75);
+
+  \draw[->,thick] (-3.55,2.55) -- (3.3,0.75);
+  \draw[->,thick] (0,2.55) -- (2.35,0.75);
+  \draw[->,thick] (3.55,2.55) -- (3.55,0.75);
+
+  % Incremental update path
+  \node[align=left] at (-5.1,-2.35) {\footnotesize WME update: \(\Delta X\)};
+  \draw[->,thick] (-4.2,-2.2) -- (-4.2,2.45);
+  \node[align=left] at (-1.3,-2.35) {\footnotesize update only touched index buckets};
+  \node[align=left] at (2.9,-2.35) {\footnotesize invalidate/recompute affected \(\mathcal C_{*,j}\)};
+\end{tikzpicture}
+\caption{Soft-Rete support structures for original LT.  Upper boxes are shared sparse indexes and WME storage; lower boxes are per-rule bounded partial-match tables \(\mathcal C_{r,j}\).  Matching is accelerated by restricting soft scoring and cross-premise binding checks to retrieved candidates rather than all \(W^J\) combinations.}
+\label{fig:soft-rete-structures}
+\end{figure}
+
 \subsection{Soft-Rete original LT versus attentional LT}
 
 The repository's vectorized implementation is referred to here explicitly
