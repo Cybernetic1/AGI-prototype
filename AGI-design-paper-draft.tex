@@ -586,7 +586,8 @@ additional cache is introduced.
 The correspondence between the methods is:
 \begin{equation*}
 	\hspace*{-1cm}
-\begin{array}{c|c|c}
+\begin{array}{|c|c|c|}
+  \hline
   & \text{Original LT + soft-Rete}
   & \text{Attentional LT} \\
   \hline
@@ -597,7 +598,7 @@ The correspondence between the methods is:
     & \text{join of slot bindings}
     & \text{must be added explicitly or represented softly} \\
   \text{Variable representation}
-    & \text{Up-copied logical slots}
+    & \uparrow\text{-copied logical slots}
     & \text{continuous selected-vector mixtures} \\
   \text{Update behavior}
     & \text{incremental invalidation/reuse}
@@ -607,7 +608,8 @@ The correspondence between the methods is:
     & \text{normally lost in the weighted sum} \\
   \text{Dominant compute shape}
     & \text{index and retained-candidate fan-out}
-    & \text{fixed dense tensor contraction}
+    & \text{fixed dense tensor contraction} \\
+  \hline
 \end{array}
 \end{equation*}
 
