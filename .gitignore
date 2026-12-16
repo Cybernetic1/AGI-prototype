@@ -22,7 +22,7 @@ venv/
 # Latex generated files
 *.aux
 *.out
-*.pdf
+# *.pdf -- retain PDF files
 *.fls
 *.fdb_latexmk
 *.synctex.gz
